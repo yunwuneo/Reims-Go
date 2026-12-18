@@ -401,3 +401,64 @@ func TestPositionVMDisplayOnStart(t *testing.T) {
 		t.Fatalf("fallback log missing: %s", logs)
 	}
 }
+
+func TestNeedsStartDisplayPosition(t *testing.T) {
+	vmDir := t.TempDir()
+	base := vmInfoFromMacOSDetail(reims.VMDetail{Name: "test-vm", Directory: vmDir, Graphics: "reims-vgpu", Borderless: false})
+	if needsStartDisplayPosition(base) {
+		t.Fatal("windowed VM on primary display should not require start display positioning")
+	}
+	borderless := vmInfoFromMacOSDetail(reims.VMDetail{Name: "test-vm", Directory: vmDir, Graphics: "reims-vgpu", Borderless: true})
+	if !needsStartDisplayPosition(borderless) {
+		t.Fatal("borderless VM on primary display should apply true fullscreen on start")
+	}
+	svga := vmInfoFromMacOSDetail(reims.VMDetail{Name: "test-vm", Directory: vmDir, Graphics: "vmware-svga", Borderless: true})
+	if needsStartDisplayPosition(svga) {
+		t.Fatal("vmware-svga VM should not apply host borderless fullscreen on start")
+	}
+	headless := borderless
+	headless.Headless = true
+	if needsStartDisplayPosition(headless) {
+		t.Fatal("headless VM should not require display positioning")
+	}
+	hosted := borderless
+	hosted.Capabilities = []string{driver.CapHosted}
+	if needsStartDisplayPosition(hosted) {
+		t.Fatal("hosted VM should not require host display positioning")
+	}
+	if _, err := vmstart.SaveVMDisplay(vmDir, vmstart.VMDisplayConfig{TargetDisplay: "DISPLAY2"}); err != nil {
+		t.Fatal(err)
+	}
+	if !needsStartDisplayPosition(base) {
+		t.Fatal("VM with explicit target display should require display positioning")
+	}
+}
+
+func TestPositionVMDisplayOnStartPrimaryBorderless(t *testing.T) {
+	vm := vmInfoFromMacOSDetail(reims.VMDetail{Name: "test-vm", Directory: t.TempDir(), Graphics: "reims-vgpu", Borderless: true})
+	displays := []host.DisplayInfo{{Name: "DISPLAY1", Primary: true}, {Name: "DISPLAY2"}}
+	moves := 0
+	a := &App{
+		display: displayInputController{displayHost: vmDisplayHost{
+			displays: func() []host.DisplayInfo { return displays },
+			move: func(pid uint32, target string, borderless bool) (bool, error) {
+				moves++
+				if pid != 456 || target != "DISPLAY1" || !borderless {
+					t.Fatalf("primary borderless move(%d, %q, %t)", pid, target, borderless)
+				}
+				return true, nil
+			},
+		}},
+	}
+	ticks := make(chan time.Time, 1)
+	ticks <- time.Time{}
+	a.positionVMDisplayOnStart(context.Background(), vm, ticks, func(context.Context) (int, error) {
+		return 456, nil
+	})
+	if moves != 1 {
+		t.Fatalf("primary borderless moves = %d, want 1", moves)
+	}
+	if logs := strings.Join(a.obs.recentLogs, "\n"); !strings.Contains(logs, "Applied borderless full screen") {
+		t.Fatalf("primary borderless log missing: %s", logs)
+	}
+}

@@ -247,6 +247,9 @@ func (a *App) startResolvedVMLocked(ctx context.Context, svc interface {
 		for _, addr := range vmsvc.ColdRebootQMPAddrs(result) {
 			a.watchWin10ColdRebootWithMode(ref.Name, addr, vmstart.Headless(ctx))
 		}
+		if vmstart.Headless(ctx) {
+			detail.Headless = true
+		}
 		a.startVMMonitor(ref.Name, detail, startAt)
 	}
 	if _, ok := a.driverFor(detail).(driver.InstallSupervisor); ok {

@@ -279,7 +279,7 @@ func (a *App) startVMMonitorWithReset(name string, detail driver.VMInfo, startAt
 	done := make(chan struct{})
 	var prevDone chan struct{}
 	var displayWG sync.WaitGroup
-	needsDisplayPosition := vmstart.ReadVMDisplay(detail.Directory).TargetDisplay != ""
+	needsDisplayPosition := needsStartDisplayPosition(detail)
 	if needsDisplayPosition {
 		displayWG.Add(1)
 	}

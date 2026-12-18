@@ -81,10 +81,8 @@ func MoveProcessTreeWindowToDisplay(pids []uint32, displayName string, borderles
 	}
 	current := savedWindowState{pid: pid, style: style, exStyle: exStyle, placement: placement, wasFullscreen: wasFullscreen}
 	bounds := WindowRect(target.Monitor)
-	if err := resizeWindowFrame(hwnd, style&^windowFrameStyles, exStyle&^windowFrameExStyles, bounds); err != nil {
-		return false, rollbackWindowState(hwnd, current, err)
+	if err := enterBorderlessFullscreen(hwnd, current, bounds); err != nil {
+		return false, err
 	}
-	fullscreenState.remember(hwnd, current, bounds)
-	markTaskbarFullscreen(hwnd, true)
 	return true, nil
 }

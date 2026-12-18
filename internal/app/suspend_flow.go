@@ -166,6 +166,9 @@ func (a *App) resumeVMWithMode(driverID, name string, headless bool, guard *cont
 		for _, addr := range vmsvc.ColdRebootQMPAddrs(result) {
 			a.watchWin10ColdRebootWithMode(ref.Name, addr, headless)
 		}
+		if headless {
+			vm.Headless = true
+		}
 		a.resumeVMMonitor(ref.Name, vm, startAt)
 	}
 	a.emitVMLogForDriver(ref.DriverID, ref.Name, fmt.Sprintf("Resumed %s in %.1fs", ref.Name, time.Since(startAt).Seconds()))

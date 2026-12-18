@@ -223,6 +223,17 @@ func (a *App) liveDisplayVMPID(ctx context.Context, ref driver.VMRef) (int, erro
 	return 0, nil
 }
 
+func needsStartDisplayPosition(vm driver.VMInfo) bool {
+	if vm.Directory == "" || vm.Headless || driver.IsHosted(vm.Capabilities) {
+		return false
+	}
+	if vmstart.ReadVMDisplay(vm.Directory).TargetDisplay != "" {
+		return true
+	}
+	graphics, _ := vm.DriverData["graphics"].(string)
+	return vmInfoBool(vm, "borderless") && !strings.EqualFold(strings.TrimSpace(graphics), "vmware-svga")
+}
+
 func (a *App) positionVMDisplayOnStart(ctx context.Context, vm driver.VMInfo, ticks <-chan time.Time, probePID func(context.Context) (int, error)) {
 	placement := a.vmDisplayPlacement(vm.Ref())
 	placement.Lock()
@@ -230,10 +241,10 @@ func (a *App) positionVMDisplayOnStart(ctx context.Context, vm driver.VMInfo, ti
 	placement.Unlock()
 	log := func(line string) { a.emitVMLogForDriver(vm.DriverID, vm.Name, line) }
 	cfg := vmstart.ReadVMDisplay(vm.Directory)
-	if cfg.TargetDisplay == "" {
+	borderless := vmInfoBool(vm, "borderless")
+	if cfg.TargetDisplay == "" && !borderless {
 		return
 	}
-	borderless := vmInfoBool(vm, "borderless")
 
 	for {
 		select {
@@ -263,7 +274,7 @@ func (a *App) positionVMDisplayOnStart(ctx context.Context, vm driver.VMInfo, ti
 			return
 		}
 		cfg := vmstart.ReadVMDisplay(vm.Directory)
-		if cfg.TargetDisplay == "" {
+		if cfg.TargetDisplay == "" && !borderless {
 			placement.Unlock()
 			return
 		}
@@ -272,7 +283,12 @@ func (a *App) positionVMDisplayOnStart(ctx context.Context, vm driver.VMInfo, ti
 			placement.Unlock()
 			return
 		}
-		moved, err := a.display.displayHost.move(uint32(pid), target.Name, borderless)
+		var moved bool
+		if pids := a.vmProcessPIDs(vm.Ref(), pid); a.display.displayHost.moveTree != nil || len(pids) > 1 {
+			moved, err = a.display.displayHost.moveProcessTree(pids, target.Name, borderless)
+		} else {
+			moved, err = a.display.displayHost.move(uint32(pid), target.Name, borderless)
+		}
 		placement.Unlock()
 		switch {
 		case errors.Is(err, host.ErrDisplayWindowNotFound), errors.Is(err, host.ErrDisplayNotFound):
@@ -284,7 +300,11 @@ func (a *App) positionVMDisplayOnStart(ctx context.Context, vm driver.VMInfo, ti
 			if fallback {
 				log(displayFallbackLog(cfg.TargetDisplay))
 			}
-			log(fmt.Sprintf("Moved VM window to display %q.", target.Name))
+			if cfg.TargetDisplay == "" && borderless {
+				log(fmt.Sprintf("Applied borderless full screen on display %q.", target.Name))
+			} else {
+				log(fmt.Sprintf("Moved VM window to display %q.", target.Name))
+			}
 		}
 		return
 	}

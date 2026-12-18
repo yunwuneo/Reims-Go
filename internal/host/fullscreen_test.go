@@ -40,6 +40,33 @@ func TestFullscreenFrameMasks(t *testing.T) {
 	}
 }
 
+func TestBorderlessFullscreenStyles(t *testing.T) {
+	maximized := uintptr(windowFrameStyles | wsMaximize | wsVisible)
+	gotStyle := borderlessFullscreenStyle(maximized)
+	if gotStyle&windowFrameStyles != 0 {
+		t.Errorf("borderlessFullscreenStyle kept frame bits: %#x", gotStyle)
+	}
+	if gotStyle&wsMaximize != 0 {
+		t.Errorf("borderlessFullscreenStyle kept WS_MAXIMIZE: %#x", gotStyle)
+	}
+	if gotStyle&wsPopup == 0 {
+		t.Errorf("borderlessFullscreenStyle missing WS_POPUP: %#x", gotStyle)
+	}
+	if gotStyle&wsVisible == 0 {
+		t.Errorf("borderlessFullscreenStyle dropped WS_VISIBLE: %#x", gotStyle)
+	}
+
+	gotEx := borderlessFullscreenExStyle(windowFrameExStyles | wsExToolWindow)
+	if gotEx != wsExToolWindow {
+		t.Errorf("borderlessFullscreenExStyle = %#x, want %#x", gotEx, wsExToolWindow)
+	}
+
+	fallbackStyle, fallbackEx := fallbackWindowedStyle(wsExToolWindow)
+	if fallbackStyle != windowFrameStyles|wsVisible || fallbackStyle&wsPopup != 0 || fallbackEx != wsExToolWindow {
+		t.Errorf("fallbackWindowedStyle = (%#x, %#x)", fallbackStyle, fallbackEx)
+	}
+}
+
 func TestComputeFallbackWindowRect(t *testing.T) {
 	for _, tt := range []struct {
 		name string

@@ -85,16 +85,19 @@ func FocusProcessTreeWindow(pids []uint32) bool {
 	if len(targets) == 0 {
 		return false
 	}
-	focusEnumOnce.Do(func() {
-		focusEnumCB = syscall.NewCallback(enumFocusWindowProc)
-	})
-	focusEnumMu.Lock()
-	focusEnumTargets = targets
-	focusEnumFound = 0
-	_, _, _ = procEnumWindows.Call(focusEnumCB, 0)
-	found := focusEnumFound
-	focusEnumTargets = nil
-	focusEnumMu.Unlock()
+	found := ProcessTreeDisplayWindow(pids)
+	if found == 0 {
+		focusEnumOnce.Do(func() {
+			focusEnumCB = syscall.NewCallback(enumFocusWindowProc)
+		})
+		focusEnumMu.Lock()
+		focusEnumTargets = targets
+		focusEnumFound = 0
+		_, _, _ = procEnumWindows.Call(focusEnumCB, 0)
+		found = focusEnumFound
+		focusEnumTargets = nil
+		focusEnumMu.Unlock()
+	}
 	if found == 0 {
 		return false
 	}
@@ -103,6 +106,7 @@ func FocusProcessTreeWindow(pids []uint32) bool {
 		_, _, _ = procShowWindow.Call(found, swRestore)
 	}
 	focusWindow(found)
+	reassertBorderlessFullscreen(found, windowPID(found))
 	return true
 }
 

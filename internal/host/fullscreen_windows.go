@@ -36,6 +36,9 @@ var (
 	procCoCreateInstance = taskbarOle32.NewProc("CoCreateInstance")
 	clsidTaskbarList     = windows.GUID{Data1: 0x56fdf344, Data2: 0xfd6d, Data3: 0x11d0, Data4: [8]byte{0x95, 0x8a, 0x00, 0x60, 0x97, 0xc9, 0xa0, 0x90}}
 	iidTaskbarList2      = windows.GUID{Data1: 0x602d4995, Data2: 0xb13a, Data3: 0x429b, Data4: [8]byte{0xa6, 0x6e, 0x19, 0x35, 0xe4, 0x4f, 0x43, 0x17}}
+
+	dwmapiDLL                 = windows.NewLazySystemDLL("dwmapi.dll")
+	procDwmSetWindowAttribute = dwmapiDLL.NewProc("DwmSetWindowAttribute")
 )
 
 const (
@@ -50,6 +53,16 @@ const (
 	swpFrameChanged         = 0x0020
 	swpShowWindow           = 0x0040
 	swpNoOwnerZOrder        = 0x0200
+
+	dwmwaNCRenderingPolicy      = 2
+	dwmwaWindowCornerPreference = 33
+	dwmwaBorderColor            = 34
+	dwmncrpUseWindowStyle       = uint32(0)
+	dwmncrpDisabled             = uint32(1)
+	dwmwcpDefault               = uint32(0)
+	dwmwcpDoNotRound            = uint32(1)
+	dwmwaColorNone              = uint32(0xFFFFFFFE)
+	dwmwaColorDefault           = uint32(0xFFFFFFFF)
 )
 
 var (
@@ -315,14 +328,17 @@ func ToggleProcessTreeWindowFullscreen(pids []uint32) (bool, error) {
 	if liveWindowPID(hwnd) != pid {
 		return false, fmt.Errorf("%w for pid %d", ErrDisplayWindowNotFound, pid)
 	}
-	current := savedWindowState{pid: pid, style: style, exStyle: exStyle, placement: placement}
+	current := savedWindowState{pid: pid, style: style, exStyle: exStyle, placement: placement, wasFullscreen: wasFullscreen}
 	if wasFullscreen {
+		applyFullscreenDWM(hwnd, false)
 		if hasSaved && !saved.wasFullscreen {
 			err = restoreWindowState(hwnd, saved)
 		} else {
-			err = resizeWindowFrame(hwnd, windowFrameStyles|wsVisible, exStyle, computeFallbackWindowRect(WindowRect(monitor.Work)))
+			fallbackStyle, fallbackExStyle := fallbackWindowedStyle(exStyle)
+			err = resizeWindowFrame(hwnd, fallbackStyle, fallbackExStyle, computeFallbackWindowRect(WindowRect(monitor.Work)))
 		}
 		if err != nil {
+			applyFullscreenDWM(hwnd, true)
 			return false, rollbackWindowState(hwnd, current, err)
 		}
 		fullscreenState.forget(hwnd)
@@ -330,13 +346,61 @@ func ToggleProcessTreeWindowFullscreen(pids []uint32) (bool, error) {
 		return false, nil
 	}
 
-	if err := resizeWindowFrame(hwnd, style&^windowFrameStyles, exStyle&^windowFrameExStyles, monitorRect); err != nil {
-		return false, rollbackWindowState(hwnd, current, err)
+	if err := enterBorderlessFullscreen(hwnd, current, monitorRect); err != nil {
+		return false, err
 	}
-	fullscreenState.remember(hwnd, current, monitorRect)
+	return true, nil
+}
+
+func enterBorderlessFullscreen(hwnd uintptr, current savedWindowState, bounds WindowRect) error {
+	if err := resizeWindowFrame(hwnd, borderlessFullscreenStyle(current.style), borderlessFullscreenExStyle(current.exStyle), bounds); err != nil {
+		return rollbackWindowState(hwnd, current, err)
+	}
+	applyFullscreenDWM(hwnd, true)
+	fullscreenState.remember(hwnd, current, bounds)
 	markTaskbarFullscreen(hwnd, true)
 	focusWindow(hwnd)
-	return true, nil
+	return nil
+}
+
+func applyFullscreenDWM(hwnd uintptr, fullscreen bool) {
+	if procDwmSetWindowAttribute.Find() != nil {
+		return
+	}
+	ncrp := dwmncrpUseWindowStyle
+	corner := dwmwcpDefault
+	border := dwmwaColorDefault
+	if fullscreen {
+		ncrp = dwmncrpDisabled
+		corner = dwmwcpDoNotRound
+		border = dwmwaColorNone
+	}
+	_, _, _ = procDwmSetWindowAttribute.Call(hwnd, dwmwaNCRenderingPolicy, uintptr(unsafe.Pointer(&ncrp)), unsafe.Sizeof(ncrp))
+	_, _, _ = procDwmSetWindowAttribute.Call(hwnd, dwmwaWindowCornerPreference, uintptr(unsafe.Pointer(&corner)), unsafe.Sizeof(corner))
+	_, _, _ = procDwmSetWindowAttribute.Call(hwnd, dwmwaBorderColor, uintptr(unsafe.Pointer(&border)), unsafe.Sizeof(border))
+}
+
+func reassertBorderlessFullscreen(hwnd uintptr, pid uint32) {
+	unlock := fullscreenState.lock(hwnd)
+	defer unlock()
+	if liveWindowPID(hwnd) != pid {
+		return
+	}
+	style, err := getWindowLong(hwnd, gwlStyle)
+	if err != nil || style&(wsCaption|wsThickFrame) != 0 {
+		return
+	}
+	exStyle, err := getWindowLong(hwnd, gwlExStyle)
+	if err != nil {
+		return
+	}
+	saved, _ := fullscreenState.lookup(hwnd, pid)
+	rect, monitor, err := getFullscreenGeometry(hwnd, exStyle, false, saved)
+	if err != nil || !isBorderlessFullscreenRect(style, rect, WindowRect(monitor.Monitor)) {
+		return
+	}
+	applyFullscreenDWM(hwnd, true)
+	markTaskbarFullscreen(hwnd, true)
 }
 
 func getWindowLong(hwnd uintptr, index int32) (uintptr, error) {

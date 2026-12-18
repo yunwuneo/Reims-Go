@@ -15,7 +15,9 @@ const (
 	wsMinimizeBox = 0x00020000
 	wsMaximizeBox = 0x00010000
 	wsSysMenu     = 0x00080000
+	wsMaximize    = 0x01000000
 	wsVisible     = 0x10000000
+	wsPopup       = 0x80000000
 
 	wsExDlgModalFrame = 0x00000001
 	wsExWindowEdge    = 0x00000100
@@ -27,6 +29,18 @@ const (
 	windowFrameStyles   = wsCaption | wsThickFrame | wsMinimizeBox | wsMaximizeBox | wsSysMenu
 	windowFrameExStyles = wsExDlgModalFrame | wsExWindowEdge | wsExClientEdge | wsExStaticEdge
 )
+
+func borderlessFullscreenStyle(style uintptr) uintptr {
+	return (style &^ (windowFrameStyles | wsMaximize)) | wsPopup
+}
+
+func borderlessFullscreenExStyle(exStyle uintptr) uintptr {
+	return exStyle &^ windowFrameExStyles
+}
+
+func fallbackWindowedStyle(exStyle uintptr) (uintptr, uintptr) {
+	return windowFrameStyles | wsVisible, exStyle
+}
 
 // WindowRect uses Win32 virtual-screen coordinates.
 type WindowRect struct {
